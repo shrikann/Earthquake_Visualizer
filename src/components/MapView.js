@@ -23,6 +23,11 @@ const Legend = () => (
       textAlign: "left",
       width: 180,
       marginTop: 8,
+      position: "fixed",
+      bottom: 20,
+      left: 20,
+      userSelect: "none",
+      zIndex: 1000,
     }}
   >
     <strong>Magnitude Legend</strong>
@@ -103,18 +108,27 @@ const MapView = () => {
   const [showUpdates, setShowUpdates] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [navOpen, setNavOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const [mapFullscreen, setMapFullscreen] = useState(false);
 
   const hideTimeout = useRef(null);
   const animationTimer = useRef(null);
 
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   useEffect(() => {
     const handleResize = () => {
       setIsMobile(window.innerWidth < 768);
+      if (window.innerWidth >= 768 && mapFullscreen) {
+        setMapFullscreen(false); // exit fullscreen if resizing to desktop
+      }
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  }, [mapFullscreen]);
+
+  const toggleNavOpen = () => setNavOpen((open) => !open);
+  const handleShowUpdates = () => setShowUpdates(true);
+  const toggleFullscreen = () => setMapFullscreen((fs) => !fs);
 
   const locateUser = () => {
     if (navigator.geolocation) {
@@ -129,6 +143,13 @@ const MapView = () => {
       );
     } else {
       alert("Geolocation not supported.");
+    }
+  };
+
+  const handleSelectPlace = (place) => {
+    if (place && place.lat && place.lon) {
+      setSearchValue(place.display_name);
+      setNavOpen(false);
     }
   };
 
@@ -164,8 +185,7 @@ const MapView = () => {
         url = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson";
       else if (timeFilter === "month")
         url = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson";
-      else
-        url = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson";
+      else url = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson";
     } else if (dataSource === "emsc") {
       url = `https://www.seismicportal.eu/fdsnws/event/1/query?format=geojson&starttime=${starttime}&endtime=${endtime}`;
     } else {
@@ -177,15 +197,11 @@ const MapView = () => {
 
     fetch(url)
       .then((res) => {
-        if (!res.ok) {
-          throw new Error(`Network response was not ok (${res.status})`);
-        }
+        if (!res.ok) throw new Error(`Network response was not ok (${res.status})`);
         return res.json();
       })
       .then((data) => {
-        const features = (data.features || []).sort(
-          (a, b) => a.properties.time - b.properties.time
-        );
+        const features = (data.features || []).sort((a, b) => a.properties.time - b.properties.time);
         setEarthquakes(features);
         setAnimationTime(features.length > 0 ? features[0].properties.time : null);
         setLoading(false);
@@ -248,52 +264,62 @@ const MapView = () => {
     const dLat = toRad(userLat - quakeLat);
     const dLng = toRad(userLng - quakeLng);
     const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.sin(dLat / 2) ** 2 +
       Math.cos(toRad(quakeLat)) *
         Math.cos(toRad(userLat)) *
-        Math.sin(dLng / 2) *
-        Math.sin(dLng / 2);
+        Math.sin(dLng / 2) ** 2;
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return 6371 * c <= radiusKm;
   };
 
   const filteredEarthquakes = earthquakes.filter((q) => {
-    if (typeof q.properties.mag !== "number" || q.properties.mag < minMagnitude)
-      return false;
-    if (searchValue.trim() !== "") {
+    if (typeof q.properties.mag !== "number" || q.properties.mag < minMagnitude) return false;
+    if (searchValue.trim() !== "")
       if (!(q.properties.place || "").toLowerCase().includes(searchValue.toLowerCase()))
         return false;
-    }
-    if (animationEnabled && animationTime !== null)
-      return q.properties.time <= animationTime;
+    if (animationEnabled && animationTime !== null) return q.properties.time <= animationTime;
     return true;
   });
 
+  const mapContainerStyle = {
+    height: mapFullscreen
+      ? "100vh"
+      : isMobile
+      ? "calc(100vh - 56px)"
+      : "calc(100vh - 56px)",
+    width: "100%",
+    paddingTop: 56,
+    transition: "height 0.3s ease",
+  };
+
+  const fullscreenButtonStyle = {
+    position: "fixed",
+    bottom: 80,
+    right: 15,
+    zIndex: 3000,
+    backgroundColor: "#0077cc",
+    color: "white",
+    border: "none",
+    borderRadius: 6,
+    padding: "8px 14px",
+    fontSize: 14,
+    cursor: "pointer",
+    boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
+    userSelect: "none",
+  };
+
   return (
     <>
-      {/* Updates Button */}
-      <button
-        onClick={() => setShowUpdates(true)}
-        style={{
-          position: "fixed",
-          top: isMobile ? 66 : 12,
-          right: 20,
-          zIndex: 2000,
-          padding: "8px 18px",
-          background: "linear-gradient(135deg, #85d8fc 60%, #4eb7ff 100%)",
-          border: "none",
-          borderRadius: 12,
-          color: "#fff",
-          fontWeight: "bold",
-          fontSize: 17,
-          boxShadow: "0 2px 12px rgba(0,0,0,0.12)",
-          backdropFilter: "blur(4px)",
-          cursor: "pointer",
-          transition: "background 0.2s",
-        }}
-      >
-        Updates
-      </button>
+      {isMobile && (
+        <button
+          onClick={toggleFullscreen}
+          style={fullscreenButtonStyle}
+          aria-label="Toggle map fullscreen"
+        >
+          {mapFullscreen ? "Exit Fullscreen" : "Fullscreen Map"}
+        </button>
+      )}
+
       {showUpdates && (
         <div
           style={{
@@ -364,8 +390,8 @@ const MapView = () => {
 
       <NavBar
         isMobile={isMobile}
-        isOpen={true}
-        toggleOpen={() => {}}
+        isOpen={navOpen}
+        toggleOpen={toggleNavOpen}
         searchValue={searchValue}
         onSearchChange={(e) => setSearchValue(e.target.value)}
         onTimeFilterChange={setTimeFilter}
@@ -374,9 +400,7 @@ const MapView = () => {
           else {
             setAnimationEnabled(true);
             setAnimationPlaying(true);
-            setAnimationTime(
-              earthquakes.length > 0 ? earthquakes[0].properties.time : null
-            );
+            setAnimationTime(earthquakes.length > 0 ? earthquakes[0].properties.time : null);
           }
         }}
         animationEnabled={animationEnabled && animationPlaying}
@@ -384,6 +408,8 @@ const MapView = () => {
         onLegendToggle={() => setLegendVisible(!legendVisible)}
         onDataSourceChange={setDataSource}
         onLocateMe={locateUser}
+        onShowUpdates={handleShowUpdates}
+        onSelectPlace={handleSelectPlace}
       />
 
       {!isMobile && (
@@ -405,6 +431,7 @@ const MapView = () => {
             width: 300,
             boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
           }}
+          aria-label="Search location"
         />
       )}
 
@@ -449,7 +476,7 @@ const MapView = () => {
       <MapContainer
         center={[20, 0]}
         zoom={2}
-        style={{ height: "calc(100vh - 56px)", width: "100%", paddingTop: 56 }}
+        style={mapContainerStyle}
         zoomControl={false}
         scrollWheelZoom={true}
         touchZoom={true}
@@ -511,7 +538,15 @@ const MapView = () => {
       </MapContainer>
 
       {legendVisible && (
-        <div style={{ position: "fixed", bottom: 20, left: 20, zIndex: 1000, userSelect: "none" }}>
+        <div
+          style={{
+            position: "fixed",
+            bottom: 20,
+            left: 20,
+            zIndex: 1000,
+            userSelect: "none",
+          }}
+        >
           <Legend />
         </div>
       )}
@@ -534,9 +569,3 @@ const MapView = () => {
 };
 
 export default MapView;
-
-const MAP_STYLE_URLS = {
-  light: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-  dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-  satellite: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-};
